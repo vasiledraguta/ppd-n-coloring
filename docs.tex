@@ -55,26 +55,36 @@ Each thread has its own colors array. No shared mutable state during search.
 
 \subsection{Distributed (MPI)}
 
-Rank 0 generates partial colorings, scatters to all ranks.
+Rank 0 generates $4 \times n_{ranks}$ partial colorings via BFS expansion, then distributes to all ranks.
 
 \begin{itemize}
-    \item \texttt{MPI\_Scatter} -- distribute work
-    \item \texttt{MPI\_Gather} -- collect results
-    \item \texttt{MPI\_Iprobe} -- check for early termination
+    \item \texttt{MPI\_Bcast} -- broadcast graph data to all ranks
+    \item \texttt{MPI\_Scatterv} -- distribute task chunks to each rank
+    \item \texttt{MPI\_Iprobe} -- non-blocking check for termination messages
+    \item \texttt{MPI\_Send/Recv} -- termination signal from winner to all ranks
+    \item \texttt{MPI\_Gather} -- collect results from all ranks
 \end{itemize}
+
+Each rank processes its tasks independently using the same backtracking algorithm.
+First rank to find a solution broadcasts termination; others check every 1000 iterations.
 
 \subsection{GPU (Metal)}
 
-CPU generates partial colorings, uploads batch to GPU. Each GPU thread completes one partial coloring.
+CPU generates $\sim$1024 partial colorings via BFS expansion, converts graph to CSR (Compressed Sparse Row) format, uploads batch to GPU. Each GPU thread completes one partial coloring using iterative backtracking with an explicit stack (Metal does not support deep recursion).
 
 \begin{itemize}
+    \item Graph representation: CSR format (row offsets + column indices)
+    \item \texttt{atomic\_int} -- global flag for early termination
+    \item \texttt{atomic\_compare\_exchange} -- first thread to find solution claims result
     \item \texttt{MTLCommandBuffer} -- sequence GPU work
     \item \texttt{waitUntilCompleted} -- CPU waits for GPU
 \end{itemize}
 
+Kernel launches with threadgroup size 256, optimal for Apple Silicon GPUs.
+
 \section{Performance}
 
-Test machine: Apple M3, 14 hardware threads.
+Test machine: Apple M3 Pro, 12 hardware threads.
 
 \subsection{Threaded}
 
@@ -83,40 +93,56 @@ Test machine: Apple M3, 14 hardware threads.
 \toprule
 Test Case & Sequential & Parallel (4T) & Speedup \\
 \midrule
-Petersen (n=10, k=3) & 0.002 ms & 0.45 ms & 0.004x \\
-Random (n=20, k=4) & 0.01 ms & 0.37 ms & 0.03x \\
-Random (n=25, k=5) & 385.8 ms & 51.8 ms & 7.45x \\
-Dense (n=22, k=6) & 14.6 ms & 3.35 ms & 4.35x \\
+Petersen (n=10, k=3) & 0.00 ms & 0.22 ms & 0.00x \\
+Random (n=20, k=4) & 0.00 ms & 0.33 ms & 0.01x \\
+Random (n=25, k=5) & 458.65 ms & 72.77 ms & 6.30x \\
+Dense (n=22, k=6) & 17.01 ms & 4.17 ms & 4.08x \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\subsection{MPI (Expected)}
+\subsection{MPI (4 Ranks, localhost)}
 
 \begin{center}
 \begin{tabular}{lrrr}
 \toprule
 Test Case & Sequential & MPI (4 ranks) & Speedup \\
 \midrule
-Random (n=25, k=5) & 385 ms & ~120 ms & ~3.2x \\
-Random (n=30, k=5) & ~10 s & ~3 s & ~3.3x \\
+Petersen (n=10, k=3) & 0.00 ms & 0.08 ms & 0.01x \\
+Random (n=20, k=4) & 0.00 ms & 0.04 ms & 0.08x \\
+Random (n=25, k=5) & 501.76 ms & 182.94 ms & 2.74x \\
+Dense (n=22, k=6) & 18.90 ms & 7.38 ms & 2.56x \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-\subsection{Metal (Expected)}
+\subsection{Metal GPU}
 
 \begin{center}
 \begin{tabular}{lrrr}
 \toprule
 Test Case & Sequential & Metal & Speedup \\
 \midrule
-Batch 1000 partials & 100 ms & ~15 ms & ~6.6x \\
-Deep tree (n=30) & 10 s & ~8 s & ~1.25x \\
+Petersen (n=10, k=3) & 0.01 ms & 5.92 ms & 0.00x \\
+Random (n=20, k=4) & 0.01 ms & 14.65 ms & 0.00x \\
+Random (n=25, k=5) & 469.66 ms & 549.06 ms & 0.86x \\
+Dense (n=22, k=6) & 29.25 ms & 31.92 ms & 0.92x \\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Small graphs: thread overhead dominates. Large search spaces: good speedup.
+\subsection{Analysis}
+
+Small graphs: thread/process/GPU overhead dominates, resulting in slowdowns.
+Large search spaces: good speedup for threads (6.30x) and MPI (2.74x).
+
+Metal GPU shows sub-linear performance due to:
+\begin{itemize}
+    \item Thread divergence in backtracking (different threads take different paths)
+    \item Memory-bound access patterns for CSR graph traversal
+    \item GPU kernel launch overhead ($\sim$5-15 ms)
+\end{itemize}
+
+The backtracking algorithm is inherently ill-suited for GPU parallelization due to its irregular, divergent control flow. GPUs excel at SIMD workloads with uniform execution paths.
 
 \end{document}
