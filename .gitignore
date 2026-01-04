@@ -1,0 +1,38 @@
+# Executables
+graph_coloring
+*.out
+*.exe
+
+# Build artifacts
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Debug
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Dependency files
+*.d
+
+# Build directories
+build/
+bin/
+obj/
